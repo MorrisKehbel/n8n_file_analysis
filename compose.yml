@@ -1,0 +1,79 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.13.4
+    container_name: n8n_app
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Europe/Berlin}
+      - TZ=${GENERIC_TIMEZONE:-Europe/Berlin}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_RESTRICT_FILE_ACCESS_TO=/home/node/.n8n-files
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - N8N_BINARY_DATA_MODE=filesystem
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - app_net
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:5678/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-provisioner:
+        condition: service_completed_successfully
+
+  ollama:
+    image: ollama/ollama:0.18.2
+    container_name: ollama_app
+    restart: unless-stopped
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+      - OLLAMA_HOST=0.0.0.0
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - app_net
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ollama-provisioner:
+    image: curlimages/curl:8.12.1
+    container_name: ollama_provisioner
+    restart: on-failure
+    depends_on:
+      ollama:
+        condition: service_healthy
+    networks:
+      - app_net
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      "
+      set -e
+      echo 'Warte auf Ollama API...'
+      while ! curl -sf http://ollama:11434/api/tags > /dev/null; do sleep 2; done
+      echo 'API online! Lade spezifisches Modell...'
+      curl -f http://ollama:11434/api/pull -d '{\"name\": \"ministral-3:8b\"}' || { echo 'FEHLER: Modell konnte nicht geladen werden!'; exit 1; }
+      echo 'Setup abgeschlossen!'
+      "
+
+networks:
+  app_net:
+    driver: bridge
+
+volumes:
+  n8n_data:
+  ollama_data:
